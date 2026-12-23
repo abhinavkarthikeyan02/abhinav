@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Nexus</string>
+    <string name="offline_badge">OFFLINE LOCAL</string>
+    <string name="error_generic">Something went wrong. Please try again.</string>
+    <string name="setup_admin_title">Initialize Nexus Host</string>
+    <string name="setup_admin_subtitle">Create the Admin account on this device. No default passwords exist. All passwords are stored as salted hashes locally.</string>
+    <string name="hotspot_service_channel">Nexus Exam Host</string>
+    <string name="hotspot_service_title">Nexus Exam Server Active</string>
+    <string name="hotspot_service_text">Hosting local exam session over offline hotspot</string>
+    <string name="cd_nexus_logo">Nexus emblem</string>
+    <string name="cd_qr_code">Exam session QR code</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_logout">Log out</string>
+    <string name="cd_delete">Delete</string>
+    <string name="cd_edit">Edit</string>
+    <string name="cd_add">Add</string>
+    <string name="cd_password_toggle">Toggle password visibility</string>
+</resources>
