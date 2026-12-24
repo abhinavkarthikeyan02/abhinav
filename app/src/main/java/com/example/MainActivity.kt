@@ -399,7 +399,9 @@ private fun HostConsoleScaffold(
 ) {
     val hostState by hostVm.uiState.collectAsStateWithLifecycle()
     val users by hostVm.users.collectAsStateWithLifecycle()
+    val staffFolders by hostVm.staffFolders.collectAsStateWithLifecycle()
     val questions by hostVm.questions.collectAsStateWithLifecycle()
+    val questionsWithCreators by hostVm.questionsWithCreators.collectAsStateWithLifecycle()
     val tests by hostVm.tests.collectAsStateWithLifecycle()
 
     val tabs = remember(user.role) {
@@ -527,6 +529,7 @@ private fun HostConsoleScaffold(
                         HostTab.TESTS -> TestsTab(
                             tests = tests,
                             questions = questions,
+                            staffFolders = staffFolders,
                             activeHostedTestId = hostState.hosting.activeTest?.id,
                             errorMessage = hostState.errorMessage,
                             onClearError = hostVm::clearMessages,
@@ -543,7 +546,8 @@ private fun HostConsoleScaffold(
                             onDeleteTest = hostVm::deleteTest,
                         )
                         HostTab.QUESTIONS -> QuestionsTab(
-                            questions = questions,
+                            questions = questionsWithCreators,
+                            staffFolders = staffFolders,
                             errorMessage = hostState.errorMessage,
                             onClearError = hostVm::clearMessages,
                             onSaveQuestion = hostVm::saveQuestion,

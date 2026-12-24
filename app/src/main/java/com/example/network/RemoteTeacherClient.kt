@@ -2,6 +2,7 @@ package com.example.network
 
 import android.net.Network
 import com.example.data.model.AppResult
+import com.example.data.model.StaffFolderInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -63,6 +64,10 @@ data class RemoteTestItem(
     val status: String,
     val questionCount: Int,
     val isHosted: Boolean,
+    val createdByUserId: Long = 0L,
+    val createdByName: String = "Unknown",
+    val createdByUsername: String = "",
+    val createdByRole: String = "",
 )
 
 data class RemoteQuestionItem(
@@ -70,6 +75,10 @@ data class RemoteQuestionItem(
     val prompt: String,
     val options: List<String>,
     val correctOptionIndex: Int,
+    val createdByUserId: Long = 0L,
+    val createdByName: String = "Unknown",
+    val createdByUsername: String = "",
+    val createdByRole: String = "",
 )
 
 /**
@@ -199,7 +208,13 @@ class RemoteTeacherClient(
         }
     }
 
-    suspend fun fetchTests(authToken: String): AppResult<List<RemoteTestItem>> {
+    suspend fun fetchTests(authToken: String): AppResult<List<RemoteTestItem>> =
+        when (val res = fetchTestsWithFolders(authToken)) {
+            is AppResult.Error -> res
+            is AppResult.Success -> AppResult.Success(res.value.first)
+        }
+
+    suspend fun fetchTestsWithFolders(authToken: String): AppResult<Pair<List<RemoteTestItem>, List<StaffFolderInfo>>> {
         return when (val res = requestJson("GET", "/api/staff/tests", null, authToken)) {
             is HttpOutcome.Err -> AppResult.Error(res.message)
             is HttpOutcome.Ok -> {
@@ -215,11 +230,16 @@ class RemoteTeacherClient(
                                 status = t.optString("status", "DRAFT"),
                                 questionCount = t.optInt("questionCount", 0),
                                 isHosted = t.optBoolean("isHosted", false),
+                                createdByUserId = t.optLong("createdByUserId", 0L),
+                                createdByName = t.optString("createdByName", "Unknown"),
+                                createdByUsername = t.optString("createdByUsername", ""),
+                                createdByRole = t.optString("createdByRole", ""),
                             ),
                         )
                     }
                 }
-                AppResult.Success(list)
+                val folders = parseStaffFolders(res.json.optJSONArray("folders"))
+                AppResult.Success(list to folders)
             }
         }
     }
@@ -249,7 +269,13 @@ class RemoteTeacherClient(
         }
     }
 
-    suspend fun fetchQuestions(authToken: String): AppResult<List<RemoteQuestionItem>> {
+    suspend fun fetchQuestions(authToken: String): AppResult<List<RemoteQuestionItem>> =
+        when (val res = fetchQuestionsWithFolders(authToken)) {
+            is AppResult.Error -> res
+            is AppResult.Success -> AppResult.Success(res.value.first)
+        }
+
+    suspend fun fetchQuestionsWithFolders(authToken: String): AppResult<Pair<List<RemoteQuestionItem>, List<StaffFolderInfo>>> {
         return when (val res = requestJson("GET", "/api/staff/questions", null, authToken)) {
             is HttpOutcome.Err -> AppResult.Error(res.message)
             is HttpOutcome.Ok -> {
@@ -265,11 +291,33 @@ class RemoteTeacherClient(
                                 prompt = q.optString("prompt"),
                                 options = opts,
                                 correctOptionIndex = q.optInt("correctOptionIndex", 0),
+                                createdByUserId = q.optLong("createdByUserId", 0L),
+                                createdByName = q.optString("createdByName", "Unknown"),
+                                createdByUsername = q.optString("createdByUsername", ""),
+                                createdByRole = q.optString("createdByRole", ""),
                             ),
                         )
                     }
                 }
-                AppResult.Success(list)
+                val folders = parseStaffFolders(res.json.optJSONArray("folders"))
+                AppResult.Success(list to folders)
+            }
+        }
+    }
+
+    private fun parseStaffFolders(arr: JSONArray?): List<StaffFolderInfo> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val f = arr.optJSONObject(i) ?: continue
+                add(
+                    StaffFolderInfo(
+                        userId = f.optLong("userId", 0L),
+                        displayName = f.optString("displayName", "Unknown"),
+                        username = f.optString("username", ""),
+                        role = f.optString("role", ""),
+                    ),
+                )
             }
         }
     }

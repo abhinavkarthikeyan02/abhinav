@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,13 +22,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,6 +51,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -52,11 +60,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.QuestionEntity
+import com.example.data.model.QuestionWithCreator
+import com.example.data.model.StaffFolderInfo
 import com.example.data.model.TestStatus
 import com.example.data.model.TestWithCount
 import com.example.ui.components.EmptyStateCard
@@ -65,18 +77,74 @@ import com.example.ui.theme.LocalNexusStatusColors
 
 private val OPTION_LETTERS = listOf("A", "B", "C", "D")
 
+private data class TeacherQuestionFolder(
+    val creatorUserId: Long,
+    val creatorName: String,
+    val creatorUsername: String,
+    val creatorRole: String,
+    val questions: List<QuestionWithCreator>,
+)
+
 @Composable
 fun QuestionsTab(
-    questions: List<QuestionEntity>,
+    questions: List<QuestionWithCreator>,
+    staffFolders: List<StaffFolderInfo> = emptyList(),
     errorMessage: String? = null,
     onClearError: () -> Unit = {},
     onSaveQuestion: (id: Long, prompt: String, options: List<String>, correctIndex: Int, onDone: () -> Unit) -> Unit,
     onDeleteQuestion: (Long) -> Unit,
 ) {
-    var editing by remember { mutableStateOf<QuestionEntity?>(null) }
+    var editing by remember { mutableStateOf<QuestionWithCreator?>(null) }
     var showCreate by remember { mutableStateOf(false) }
-    var deleteTarget by remember { mutableStateOf<QuestionEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<QuestionWithCreator?>(null) }
+    var selectedCreatorId by remember { mutableStateOf<Long?>(null) }
     val statusColors = LocalNexusStatusColors.current
+
+    val folders = remember(questions, staffFolders) {
+        val grouped = questions.groupBy { it.createdByUserId }
+        val knownIds = staffFolders.map { it.userId }.toSet()
+        val staffEntries = staffFolders.map { staff ->
+            TeacherQuestionFolder(
+                creatorUserId = staff.userId,
+                creatorName = staff.displayName.ifBlank { "Unknown" },
+                creatorUsername = staff.username,
+                creatorRole = staff.role,
+                questions = grouped[staff.userId].orEmpty(),
+            )
+        }
+        val orphanedEntries = grouped
+            .filterKeys { it !in knownIds }
+            .map { (creatorId, creatorQuestions) ->
+                val sample = creatorQuestions.first()
+                TeacherQuestionFolder(
+                    creatorUserId = creatorId,
+                    creatorName = sample.createdByName.ifBlank { "Unknown" },
+                    creatorUsername = sample.createdByUsername,
+                    creatorRole = sample.createdByRole,
+                    questions = creatorQuestions,
+                )
+            }
+        (staffEntries + orphanedEntries).sortedWith(
+            compareBy<TeacherQuestionFolder>(
+                { if (it.creatorRole == "TEACHER") 0 else 1 },
+                { it.creatorName.lowercase() },
+            ),
+        )
+    }
+
+    val selectedFolder = remember(folders, selectedCreatorId) {
+        selectedCreatorId?.let { id -> folders.firstOrNull { it.creatorUserId == id } }
+    }
+
+    LaunchedEffect(folders, selectedCreatorId) {
+        if (selectedCreatorId != null && folders.none { it.creatorUserId == selectedCreatorId }) {
+            selectedCreatorId = null
+        }
+    }
+
+    if (selectedFolder != null) {
+        BackHandler { selectedCreatorId = null }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -89,7 +157,7 @@ fun QuestionsTab(
             }
         },
     ) { padding ->
-        if (questions.isEmpty()) {
+        if (folders.isEmpty()) {
             EmptyStateCard(
                 icon = Icons.Outlined.Quiz,
                 title = "Question bank is empty",
@@ -98,6 +166,117 @@ fun QuestionsTab(
                     .padding(padding)
                     .padding(16.dp),
             )
+        } else if (selectedFolder == null) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Column(
+                        modifier = Modifier.padding(bottom = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Folders by Teacher (${folders.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Tap a teacher folder to view the questions they added.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                items(folders, key = { it.creatorUserId }) { folder ->
+                    val countLabel = if (folder.questions.size == 1) "1 question" else "${folder.questions.size} questions"
+                    Card(
+                        onClick = { selectedCreatorId = folder.creatorUserId },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                            .testTag("question_teacher_folder_${folder.creatorUserId}"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = "Teacher question folder",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = folder.creatorName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (folder.creatorRole.isNotBlank()) {
+                                        StatusPill(
+                                            text = folder.creatorRole,
+                                            containerColor = if (folder.creatorRole == "TEACHER") {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            },
+                                            contentColor = if (folder.creatorRole == "TEACHER") {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = buildString {
+                                        if (folder.creatorUsername.isNotBlank()) {
+                                            append("@${folder.creatorUsername} • ")
+                                        }
+                                        append(countLabel)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Open folder",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -106,7 +285,78 @@ fun QuestionsTab(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(questions, key = { it.id }) { q ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IconButton(
+                                onClick = { selectedCreatorId = null },
+                                modifier = Modifier.testTag("question_folder_back_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back to teacher folders",
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = selectedFolder.creatorName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = buildString {
+                                        if (selectedFolder.creatorUsername.isNotBlank()) {
+                                            append("@${selectedFolder.creatorUsername} • ")
+                                        }
+                                        append(
+                                            if (selectedFolder.questions.size == 1) "1 question"
+                                            else "${selectedFolder.questions.size} questions",
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (selectedFolder.creatorRole.isNotBlank()) {
+                                StatusPill(
+                                    text = selectedFolder.creatorRole,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Spacer(Modifier.size(8.dp))
+                            }
+                        }
+                    }
+                }
+                if (selectedFolder.questions.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Outlined.Quiz,
+                            title = "No questions in this folder yet",
+                            subtitle = "Questions added by ${selectedFolder.creatorName} will appear here automatically.",
+                        )
+                    }
+                }
+                items(selectedFolder.questions, key = { it.id }) { q ->
                     val opts = listOf(q.optionA, q.optionB, q.optionC, q.optionD)
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -134,6 +384,24 @@ fun QuestionsTab(
                                     text = "1 MARK",
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "Added by: ${q.createdByName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             opts.forEachIndexed { idx, opt ->
@@ -233,7 +501,7 @@ fun QuestionsTab(
 
 @Composable
 private fun QuestionEditorDialog(
-    initial: QuestionEntity?,
+    initial: QuestionWithCreator?,
     serverError: String? = null,
     onDismiss: () -> Unit,
     onSave: (prompt: String, options: List<String>, correctIndex: Int) -> Unit,
@@ -334,10 +602,19 @@ private fun QuestionEditorDialog(
     )
 }
 
+private data class TeacherTestFolder(
+    val creatorUserId: Long,
+    val creatorName: String,
+    val creatorUsername: String,
+    val creatorRole: String,
+    val tests: List<TestWithCount>,
+)
+
 @Composable
 fun TestsTab(
     tests: List<TestWithCount>,
     questions: List<QuestionEntity>,
+    staffFolders: List<StaffFolderInfo> = emptyList(),
     activeHostedTestId: Long?,
     errorMessage: String? = null,
     onClearError: () -> Unit = {},
@@ -348,7 +625,54 @@ fun TestsTab(
 ) {
     var showCreate by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<TestWithCount?>(null) }
+    var selectedCreatorId by remember { mutableStateOf<Long?>(null) }
     val statusColors = LocalNexusStatusColors.current
+
+    val folders = remember(tests, staffFolders) {
+        val grouped = tests.groupBy { it.createdByUserId }
+        val knownIds = staffFolders.map { it.userId }.toSet()
+        val staffEntries = staffFolders.map { staff ->
+            TeacherTestFolder(
+                creatorUserId = staff.userId,
+                creatorName = staff.displayName.ifBlank { "Unknown" },
+                creatorUsername = staff.username,
+                creatorRole = staff.role,
+                tests = grouped[staff.userId].orEmpty(),
+            )
+        }
+        val orphanedEntries = grouped
+            .filterKeys { it !in knownIds }
+            .map { (creatorId, creatorTests) ->
+                val sample = creatorTests.first()
+                TeacherTestFolder(
+                    creatorUserId = creatorId,
+                    creatorName = sample.createdByName.ifBlank { "Unknown" },
+                    creatorUsername = sample.createdByUsername,
+                    creatorRole = sample.createdByRole,
+                    tests = creatorTests,
+                )
+            }
+        (staffEntries + orphanedEntries).sortedWith(
+            compareBy<TeacherTestFolder>(
+                { if (it.creatorRole == "TEACHER") 0 else 1 },
+                { it.creatorName.lowercase() },
+            ),
+        )
+    }
+
+    val selectedFolder = remember(folders, selectedCreatorId) {
+        selectedCreatorId?.let { id -> folders.firstOrNull { it.creatorUserId == id } }
+    }
+
+    LaunchedEffect(folders, selectedCreatorId) {
+        if (selectedCreatorId != null && folders.none { it.creatorUserId == selectedCreatorId }) {
+            selectedCreatorId = null
+        }
+    }
+
+    if (selectedFolder != null) {
+        BackHandler { selectedCreatorId = null }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -361,7 +685,7 @@ fun TestsTab(
             }
         },
     ) { padding ->
-        if (tests.isEmpty()) {
+        if (folders.isEmpty()) {
             EmptyStateCard(
                 icon = Icons.Outlined.Timer,
                 title = "No tests created yet",
@@ -370,6 +694,160 @@ fun TestsTab(
                     .padding(padding)
                     .padding(16.dp),
             )
+        } else if (selectedFolder == null) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Column(
+                        modifier = Modifier.padding(bottom = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Folders by Teacher (${folders.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Tap a teacher folder to view the tests they created and conducted.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                items(folders, key = { it.creatorUserId }) { folder ->
+                    val hasHosted = folder.tests.any { it.id == activeHostedTestId }
+                    val testCountLabel = if (folder.tests.size == 1) "1 test" else "${folder.tests.size} tests"
+                    val summaryParts = buildList {
+                        val activeCount = folder.tests.count { it.status == TestStatus.ACTIVE }
+                        val lobbyCount = folder.tests.count { it.status == TestStatus.LOBBY }
+                        val endedCount = folder.tests.count { it.status == TestStatus.ENDED }
+                        val draftCount = folder.tests.count { it.status == TestStatus.DRAFT }
+                        if (activeCount > 0) add("$activeCount active")
+                        if (lobbyCount > 0) add("$lobbyCount lobby")
+                        if (endedCount > 0) add("$endedCount ended")
+                        if (draftCount > 0) add("$draftCount draft")
+                    }.joinToString(" • ")
+
+                    Card(
+                        onClick = { selectedCreatorId = folder.creatorUserId },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = if (hasHosted) 2.dp else 1.dp,
+                                color = if (hasHosted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(18.dp),
+                            )
+                            .testTag("teacher_folder_${folder.creatorUserId}"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (hasHosted) statusColors.successContainer
+                                        else MaterialTheme.colorScheme.primaryContainer,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = "Teacher folder",
+                                    tint = if (hasHosted) statusColors.onSuccessContainer
+                                    else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = folder.creatorName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (folder.creatorRole.isNotBlank()) {
+                                        StatusPill(
+                                            text = folder.creatorRole,
+                                            containerColor = if (folder.creatorRole == "TEACHER") {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            },
+                                            contentColor = if (folder.creatorRole == "TEACHER") {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = buildString {
+                                        if (folder.creatorUsername.isNotBlank()) {
+                                            append("@${folder.creatorUsername} • ")
+                                        }
+                                        append(testCountLabel)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (summaryParts.isNotEmpty() || hasHosted) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (hasHosted) {
+                                            StatusPill(
+                                                text = "HOSTING",
+                                                containerColor = statusColors.successContainer,
+                                                contentColor = statusColors.onSuccessContainer,
+                                            )
+                                        }
+                                        if (summaryParts.isNotEmpty()) {
+                                            Text(
+                                                text = summaryParts,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Open folder",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -378,7 +856,78 @@ fun TestsTab(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(tests, key = { it.id }) { test ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IconButton(
+                                onClick = { selectedCreatorId = null },
+                                modifier = Modifier.testTag("folder_back_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back to teacher folders",
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = selectedFolder.creatorName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = buildString {
+                                        if (selectedFolder.creatorUsername.isNotBlank()) {
+                                            append("@${selectedFolder.creatorUsername} • ")
+                                        }
+                                        append(
+                                            if (selectedFolder.tests.size == 1) "1 test"
+                                            else "${selectedFolder.tests.size} tests",
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (selectedFolder.creatorRole.isNotBlank()) {
+                                StatusPill(
+                                    text = selectedFolder.creatorRole,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Spacer(Modifier.size(8.dp))
+                            }
+                        }
+                    }
+                }
+                if (selectedFolder.tests.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Outlined.Timer,
+                            title = "No tests in this folder yet",
+                            subtitle = "Tests created and conducted by ${selectedFolder.creatorName} will appear here automatically.",
+                        )
+                    }
+                }
+                items(selectedFolder.tests, key = { it.id }) { test ->
                     val isCurrentlyHosted = test.id == activeHostedTestId
                     val (pillBg, pillFg) = when (test.status) {
                         TestStatus.DRAFT -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
@@ -423,6 +972,24 @@ fun TestsTab(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Conducted by: ${test.createdByName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),

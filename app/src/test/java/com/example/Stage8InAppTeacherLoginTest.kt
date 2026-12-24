@@ -10,6 +10,7 @@ import com.example.data.repository.NexusRepository
 import com.example.network.LanHostDiscovery
 import com.example.network.NexusEmbeddedServer
 import com.example.network.RemoteTeacherClient
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -121,6 +122,9 @@ class Stage8InAppTeacherLoginTest {
         assertEquals(1, list.size)
         assertEquals("Unit of electrical resistance?", list.first().prompt)
         assertEquals(2, list.first().correctOptionIndex)
+        assertEquals("Test Teacher", list.first().createdByName)
+        assertEquals("test", list.first().createdByUsername)
+        assertEquals("TEACHER", list.first().createdByRole)
 
         // 6) Teacher creates a test, hosts the lobby, starts, and ends the exam from Phone 2
         val qId = list.first().id
@@ -133,6 +137,88 @@ class Stage8InAppTeacherLoginTest {
         val tests = (testsRes as AppResult.Success).value
         assertEquals(1, tests.size)
         assertEquals("ECE Quiz 1", tests.first().title)
+        assertEquals("Test Teacher", tests.first().createdByName)
+        assertEquals("test", tests.first().createdByUsername)
+        assertEquals("TEACHER", tests.first().createdByRole)
+
+        // 7) Second teacher adds a question and creates a test; third teacher has 0 items yet
+        repo.createUserAccount(admin, "priya", "Priya Teacher", UserRole.TEACHER, "priya123")
+        repo.createUserAccount(admin, "kumar", "Kumar Teacher", UserRole.TEACHER, "kumar123")
+        repo.createUserAccount(admin, "student1", "Student One", UserRole.STUDENT, "stud1234")
+        val (t2Code, t2Res) = client.loginWithCode("priya", "priya123")
+        assertEquals(200, t2Code)
+        val session2 = (t2Res as AppResult.Success).value
+        val addQ2Res = client.addQuestion(
+            authToken = session2.authToken,
+            prompt = "Nyquist rate equals?",
+            options = listOf("fm", "2fm", "fm/2", "4fm"),
+            correctOptionIndex = 1,
+        )
+        assertTrue(addQ2Res is AppResult.Success)
+        val createTest2Res = client.createTest(session2.authToken, "DSP Quiz 2", 15, listOf(qId))
+        assertTrue(createTest2Res is AppResult.Success)
+
+        val (remoteQuestions, qFolders) = (client.fetchQuestionsWithFolders(session2.authToken) as AppResult.Success).value
+        assertEquals(2, remoteQuestions.size)
+        assertEquals(listOf("kumar", "priya", "test", "ece admin"), qFolders.map { it.username })
+        val remoteQ1 = remoteQuestions.first { it.prompt == "Unit of electrical resistance?" }
+        val remoteQ2 = remoteQuestions.first { it.prompt == "Nyquist rate equals?" }
+        assertEquals("Test Teacher", remoteQ1.createdByName)
+        assertEquals("test", remoteQ1.createdByUsername)
+        assertEquals("TEACHER", remoteQ1.createdByRole)
+        assertEquals("Priya Teacher", remoteQ2.createdByName)
+        assertEquals("priya", remoteQ2.createdByUsername)
+        assertEquals("TEACHER", remoteQ2.createdByRole)
+
+        val localFolders = repo.observeStaffFolders().first()
+        assertEquals(listOf("kumar", "priya", "test", "ece admin"), localFolders.map { it.username })
+
+        val localQuestions = repo.observeQuestionsWithCreators().first()
+        assertEquals(2, localQuestions.size)
+        val localQ1 = localQuestions.first { it.prompt == "Unit of electrical resistance?" }
+        val localQ2 = localQuestions.first { it.prompt == "Nyquist rate equals?" }
+        assertEquals("Test Teacher", localQ1.createdByName)
+        assertEquals("test", localQ1.createdByUsername)
+        assertEquals("TEACHER", localQ1.createdByRole)
+        assertEquals("Priya Teacher", localQ2.createdByName)
+        assertEquals("priya", localQ2.createdByUsername)
+        assertEquals("TEACHER", localQ2.createdByRole)
+
+        // Editing a teacher's question as Admin must preserve the original teacher's folder
+        val editRes = repo.saveQuestion(
+            actor = admin,
+            id = localQ1.id,
+            prompt = "SI unit of electrical resistance?",
+            options = listOf("Volt", "Ampere", "Ohm", "Watt"),
+            correctOptionIndex = 2,
+        )
+        assertTrue(editRes is AppResult.Success)
+        val afterEdit = repo.observeQuestionsWithCreators().first().first { it.id == localQ1.id }
+        assertEquals("Test Teacher", afterEdit.createdByName)
+        assertEquals("test", afterEdit.createdByUsername)
+
+        val (remoteTests, tFolders) = (client.fetchTestsWithFolders(session2.authToken) as AppResult.Success).value
+        assertEquals(2, remoteTests.size)
+        assertEquals(listOf("kumar", "priya", "test", "ece admin"), tFolders.map { it.username })
+        val remoteQuiz1 = remoteTests.first { it.title == "ECE Quiz 1" }
+        val remoteQuiz2 = remoteTests.first { it.title == "DSP Quiz 2" }
+        assertEquals("Test Teacher", remoteQuiz1.createdByName)
+        assertEquals("test", remoteQuiz1.createdByUsername)
+        assertEquals("TEACHER", remoteQuiz1.createdByRole)
+        assertEquals("Priya Teacher", remoteQuiz2.createdByName)
+        assertEquals("priya", remoteQuiz2.createdByUsername)
+        assertEquals("TEACHER", remoteQuiz2.createdByRole)
+
+        val localTests = repo.observeTestsWithCounts().first()
+        assertEquals(2, localTests.size)
+        val localQuiz1 = localTests.first { it.title == "ECE Quiz 1" }
+        val localQuiz2 = localTests.first { it.title == "DSP Quiz 2" }
+        assertEquals("Test Teacher", localQuiz1.createdByName)
+        assertEquals("test", localQuiz1.createdByUsername)
+        assertEquals("TEACHER", localQuiz1.createdByRole)
+        assertEquals("Priya Teacher", localQuiz2.createdByName)
+        assertEquals("priya", localQuiz2.createdByUsername)
+        assertEquals("TEACHER", localQuiz2.createdByRole)
 
         val hostRes = client.hostTest(session.authToken, createdTestId)
         assertTrue(hostRes is AppResult.Success)

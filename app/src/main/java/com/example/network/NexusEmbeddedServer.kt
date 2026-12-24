@@ -308,6 +308,7 @@ class NexusEmbeddedServer(
 
             "GET /api/staff/tests" -> {
                 val list = repository.observeTestsWithCounts().first()
+                val folders = repository.observeStaffFolders().first()
                 val currentTestId = activeTestId
                 val arr = JSONArray()
                 list.forEach { t ->
@@ -319,10 +320,21 @@ class NexusEmbeddedServer(
                             put("status", t.status.name)
                             put("questionCount", t.questionCount)
                             put("isHosted", t.id == currentTestId)
+                            put("createdByUserId", t.createdByUserId)
+                            put("createdByName", t.createdByName)
+                            put("createdByUsername", t.createdByUsername)
+                            put("createdByRole", t.createdByRole)
                         },
                     )
                 }
-                RawResponse.Json(200, "OK", JSONObject().put("ok", true).put("tests", arr))
+                RawResponse.Json(
+                    200,
+                    "OK",
+                    JSONObject()
+                        .put("ok", true)
+                        .put("tests", arr)
+                        .put("folders", encodeStaffFolders(folders)),
+                )
             }
 
             "POST /api/staff/tests" -> {
@@ -415,7 +427,8 @@ class NexusEmbeddedServer(
             }
 
             "GET /api/staff/questions" -> {
-                val list = repository.observeQuestions().first()
+                val list = repository.observeQuestionsWithCreators().first()
+                val folders = repository.observeStaffFolders().first()
                 val arr = JSONArray()
                 list.forEach { q ->
                     arr.put(
@@ -424,10 +437,21 @@ class NexusEmbeddedServer(
                             put("prompt", q.prompt)
                             put("options", JSONArray(listOf(q.optionA, q.optionB, q.optionC, q.optionD)))
                             put("correctOptionIndex", q.correctOptionIndex)
+                            put("createdByUserId", q.createdByUserId)
+                            put("createdByName", q.createdByName)
+                            put("createdByUsername", q.createdByUsername)
+                            put("createdByRole", q.createdByRole)
                         },
                     )
                 }
-                RawResponse.Json(200, "OK", JSONObject().put("ok", true).put("questions", arr))
+                RawResponse.Json(
+                    200,
+                    "OK",
+                    JSONObject()
+                        .put("ok", true)
+                        .put("questions", arr)
+                        .put("folders", encodeStaffFolders(folders)),
+                )
             }
 
             "POST /api/staff/questions" -> {
@@ -630,6 +654,21 @@ class NexusEmbeddedServer(
             if (state.submittedAt != null) put("submittedAt", state.submittedAt)
             put("violationCount", state.violationCount)
         }
+    }
+
+    private fun encodeStaffFolders(folders: List<com.example.data.model.StaffFolderInfo>): JSONArray {
+        val arr = JSONArray()
+        folders.forEach { f ->
+            arr.put(
+                JSONObject().apply {
+                    put("userId", f.userId)
+                    put("displayName", f.displayName)
+                    put("username", f.username)
+                    put("role", f.role)
+                },
+            )
+        }
+        return arr
     }
 
     private fun errorJson(message: String): JSONObject =

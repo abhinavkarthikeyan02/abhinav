@@ -134,6 +134,31 @@ data class TestWithCount(
     val endedAt: Long?,
     val questionCount: Int,
     val createdAt: Long,
+    val createdByName: String = "Unknown",
+    val createdByUsername: String = "",
+    val createdByRole: String = "",
+)
+
+data class QuestionWithCreator(
+    val id: Long,
+    val prompt: String,
+    val optionA: String,
+    val optionB: String,
+    val optionC: String,
+    val optionD: String,
+    val correctOptionIndex: Int,
+    val createdByUserId: Long,
+    val createdAt: Long,
+    val createdByName: String = "Unknown",
+    val createdByUsername: String = "",
+    val createdByRole: String = "",
+)
+
+data class StaffFolderInfo(
+    val userId: Long,
+    val displayName: String,
+    val username: String,
+    val role: String,
 )
 
 data class HostAuthUser(

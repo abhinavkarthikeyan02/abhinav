@@ -19,6 +19,8 @@ import com.example.data.model.HostAuthUser
 import com.example.data.model.HostParticipantDetail
 import com.example.data.model.HostingMode
 import com.example.data.model.NexusQrPayload
+import com.example.data.model.QuestionWithCreator
+import com.example.data.model.StaffFolderInfo
 import com.example.data.model.TestStatus
 import com.example.data.model.TestWithCount
 import com.example.data.model.UserRole
@@ -70,6 +72,7 @@ data class RemoteTeacherUiState(
     val overview: RemoteTeacherOverview? = null,
     val tests: List<RemoteTestItem> = emptyList(),
     val questions: List<RemoteQuestionItem> = emptyList(),
+    val staffFolders: List<StaffFolderInfo> = emptyList(),
     val qrBitmap: Bitmap? = null,
     val qrRawString: String = "",
     val isRefreshing: Boolean = false,
@@ -102,7 +105,13 @@ class NexusHostViewModel(application: Application) : AndroidViewModel(applicatio
     val users: StateFlow<List<UserEntity>> = repository.observeUsers()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val staffFolders: StateFlow<List<StaffFolderInfo>> = repository.observeStaffFolders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val questions: StateFlow<List<QuestionEntity>> = repository.observeQuestions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val questionsWithCreators: StateFlow<List<QuestionWithCreator>> = repository.observeQuestionsWithCreators()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val tests: StateFlow<List<TestWithCount>> = repository.observeTestsWithCounts()
@@ -356,12 +365,18 @@ class NexusHostViewModel(application: Application) : AndroidViewModel(applicatio
         val client = remoteTeacherClient ?: return
         val token = _uiState.value.remoteTeacher.session?.authToken ?: return
         viewModelScope.launch {
-            when (val res = client.fetchTests(token)) {
+            when (val res = client.fetchTestsWithFolders(token)) {
                 is AppResult.Error -> _uiState.update {
                     it.copy(remoteTeacher = it.remoteTeacher.copy(errorMessage = res.message))
                 }
                 is AppResult.Success -> _uiState.update {
-                    it.copy(remoteTeacher = it.remoteTeacher.copy(tests = res.value, errorMessage = null))
+                    it.copy(
+                        remoteTeacher = it.remoteTeacher.copy(
+                            tests = res.value.first,
+                            staffFolders = if (res.value.second.isNotEmpty()) res.value.second else it.remoteTeacher.staffFolders,
+                            errorMessage = null,
+                        ),
+                    )
                 }
             }
         }
@@ -416,12 +431,18 @@ class NexusHostViewModel(application: Application) : AndroidViewModel(applicatio
         val client = remoteTeacherClient ?: return
         val token = _uiState.value.remoteTeacher.session?.authToken ?: return
         viewModelScope.launch {
-            when (val res = client.fetchQuestions(token)) {
+            when (val res = client.fetchQuestionsWithFolders(token)) {
                 is AppResult.Error -> _uiState.update {
                     it.copy(remoteTeacher = it.remoteTeacher.copy(errorMessage = res.message))
                 }
                 is AppResult.Success -> _uiState.update {
-                    it.copy(remoteTeacher = it.remoteTeacher.copy(questions = res.value, errorMessage = null))
+                    it.copy(
+                        remoteTeacher = it.remoteTeacher.copy(
+                            questions = res.value.first,
+                            staffFolders = if (res.value.second.isNotEmpty()) res.value.second else it.remoteTeacher.staffFolders,
+                            errorMessage = null,
+                        ),
+                    )
                 }
             }
         }

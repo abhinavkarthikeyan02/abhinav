@@ -13,6 +13,8 @@ import com.example.data.model.AppResult
 import com.example.data.model.HostAuthUser
 import com.example.data.model.HostParticipantDetail
 import com.example.data.model.ParticipantStatus
+import com.example.data.model.QuestionWithCreator
+import com.example.data.model.StaffFolderInfo
 import com.example.data.model.StudentExamState
 import com.example.data.model.StudentQuestion
 import com.example.data.model.TestStatus
@@ -165,6 +167,26 @@ class NexusRepository(
 
     fun observeUsers(): Flow<List<UserEntity>> = dao.observeAllUsers()
 
+    fun observeStaffFolders(): Flow<List<StaffFolderInfo>> =
+        dao.observeAllUsers().map { users ->
+            users
+                .filter { it.role == UserRole.TEACHER.name || it.role == UserRole.ADMIN.name }
+                .map { u ->
+                    StaffFolderInfo(
+                        userId = u.id,
+                        displayName = u.displayName,
+                        username = u.username,
+                        role = u.role,
+                    )
+                }
+                .sortedWith(
+                    compareBy<StaffFolderInfo>(
+                        { if (it.role == UserRole.TEACHER.name) 0 else 1 },
+                        { it.displayName.lowercase() },
+                    ),
+                )
+        }
+
     suspend fun createUserAccount(
         actor: HostAuthUser,
         username: String,
@@ -256,6 +278,31 @@ class NexusRepository(
 
     fun observeQuestions(): Flow<List<QuestionEntity>> = dao.observeAllQuestions()
 
+    fun observeQuestionsWithCreators(): Flow<List<QuestionWithCreator>> =
+        combine(
+            dao.observeAllQuestions(),
+            dao.observeAllUsers(),
+        ) { questions, users ->
+            val userMap = users.associateBy { it.id }
+            questions.map { q ->
+                val creator = userMap[q.createdByUserId]
+                QuestionWithCreator(
+                    id = q.id,
+                    prompt = q.prompt,
+                    optionA = q.optionA,
+                    optionB = q.optionB,
+                    optionC = q.optionC,
+                    optionD = q.optionD,
+                    correctOptionIndex = q.correctOptionIndex,
+                    createdByUserId = q.createdByUserId,
+                    createdAt = q.createdAt,
+                    createdByName = creator?.displayName ?: "Deleted User",
+                    createdByUsername = creator?.username.orEmpty(),
+                    createdByRole = creator?.role.orEmpty(),
+                )
+            }
+        }
+
     suspend fun saveQuestion(
         actor: HostAuthUser,
         id: Long = 0,
@@ -276,6 +323,7 @@ class NexusRepository(
         if (correctOptionIndex !in 0..3) {
             return AppResult.Error("Select the correct option (A, B, C, or D).")
         }
+        val existing = if (id != 0L) dao.getQuestionById(id) else null
         val entity = QuestionEntity(
             id = id,
             prompt = cleanPrompt,
@@ -284,8 +332,8 @@ class NexusRepository(
             optionC = options[2].trim(),
             optionD = options[3].trim(),
             correctOptionIndex = correctOptionIndex,
-            createdByUserId = actor.id,
-            createdAt = clock(),
+            createdByUserId = existing?.createdByUserId ?: actor.id,
+            createdAt = existing?.createdAt ?: clock(),
         )
         return if (id == 0L) {
             val inserted = dao.insertQuestion(entity)
@@ -307,8 +355,13 @@ class NexusRepository(
     // --- Stage 3: Test Sessions ---
 
     fun observeTestsWithCounts(): Flow<List<TestWithCount>> =
-        dao.observeAllTests().map { tests ->
+        combine(
+            dao.observeAllTests(),
+            dao.observeAllUsers(),
+        ) { tests, users ->
+            val userMap = users.associateBy { it.id }
             tests.map { test ->
+                val creator = userMap[test.createdByUserId]
                 TestWithCount(
                     id = test.id,
                     title = test.title,
@@ -320,6 +373,9 @@ class NexusRepository(
                     endedAt = test.endedAt,
                     questionCount = dao.countQuestionsForTest(test.id),
                     createdAt = test.createdAt,
+                    createdByName = creator?.displayName ?: "Deleted User",
+                    createdByUsername = creator?.username.orEmpty(),
+                    createdByRole = creator?.role.orEmpty(),
                 )
             }
         }
